@@ -67,7 +67,7 @@ jobs:
             fi
             GHCR_OWNER=$(echo "${GHCR_USER:-${CIRCLE_PROJECT_USERNAME:-jhonatan1125}}" | tr '[:upper:]' '[:lower:]')
             SHORT_SHA=$(echo "${CIRCLE_SHA1}" | cut -c1-7)
-            SOURCE_URL="https://github.com/${CIRCLE_PROJECT_USERNAME:-Jhonatan1125}/${CIRCLE_PROJECT_REPONAME:-calculadora-ci}"
+            export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 
             echo "Autenticando en ghcr.io como ${GHCR_OWNER}..."
             set +x
@@ -75,13 +75,11 @@ jobs:
 
             echo "Etiquetando y publicando calculadora-api e historial-api en ghcr.io/${GHCR_OWNER}..."
             docker build \
-              --label "org.opencontainers.image.source=${SOURCE_URL}" \
               -t "ghcr.io/${GHCR_OWNER}/calculadora-api:latest" \
               -t "ghcr.io/${GHCR_OWNER}/calculadora-api:${SHORT_SHA}" \
               ./calculadora_service
 
             docker build \
-              --label "org.opencontainers.image.source=${SOURCE_URL}" \
               -t "ghcr.io/${GHCR_OWNER}/historial-api:latest" \
               -t "ghcr.io/${GHCR_OWNER}/historial-api:${SHORT_SHA}" \
               ./historial_service

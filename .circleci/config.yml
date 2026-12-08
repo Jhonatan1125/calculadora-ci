@@ -40,13 +40,12 @@ jobs:
               exit 1
             fi
             set +x
-            cat <<EOF > .env
-            APP_PORT=8000
-            HISTORIAL_PORT=5001
-            HISTORIAL_SERVICE_URL=http://historial-api:5001
-            HISTORIAL_DATA_FILE=/data/historial.json
-            HISTORIAL_API_KEY=${HISTORIAL_API_KEY}
-            EOF
+            printf '%s\n' \
+              "APP_PORT=8000" \
+              "HISTORIAL_PORT=5001" \
+              "HISTORIAL_SERVICE_URL=http://historial-api:5001" \
+              "HISTORIAL_DATA_FILE=/data/historial.json" \
+              "HISTORIAL_API_KEY=${HISTORIAL_API_KEY}" > .env
             echo "[OK] Archivo .env temporal generado desde variables cifradas de CircleCI."
             docker compose -p "${COMPOSE_PROJECT_NAME}" build
             docker compose -p "${COMPOSE_PROJECT_NAME}" config --images

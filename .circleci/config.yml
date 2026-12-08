@@ -1,0 +1,109 @@
+version: 2.1
+
+jobs:
+  build-test-publish:
+    machine:
+      image: ubuntu-2204:current
+    resource_class: medium
+    environment:
+      COMPOSE_PROJECT_NAME: calculadora-ci-test
+    steps:
+      - checkout
+
+      - run:
+          name: Informacion del repositorio descargado
+          command: |
+            git --version
+            git log -1 --oneline
+
+      - run:
+          name: Ejecutar pruebas unitarias (pytest) en contenedor efimero
+          command: |
+            mkdir -p test-results
+            docker run --rm -v "$PWD:/workspace" -w /workspace python:3.13.2-slim sh -c '
+              pip install --no-cache-dir -q pytest &&
+              pytest -v --junitxml=test-results/reporte-pruebas.xml
+              STATUS=$?
+              chmod -R a+rwX test-results 2>/dev/null || true
+              rm -rf .pytest_cache __pycache__
+              exit $STATUS
+            '
+
+      - store_test_results:
+          path: test-results
+
+      - run:
+          name: Construir imagenes de los dos servicios con Docker Compose
+          command: |
+            if [ -z "${HISTORIAL_API_KEY:-}" ]; then
+              echo "[ERROR] Configura la variable secreta HISTORIAL_API_KEY en CircleCI (Project Settings -> Environment Variables)."
+              exit 1
+            fi
+            set +x
+            cat <<EOF > .env
+            APP_PORT=8000
+            HISTORIAL_PORT=5001
+            HISTORIAL_SERVICE_URL=http://historial-api:5001
+            HISTORIAL_DATA_FILE=/data/historial.json
+            HISTORIAL_API_KEY=${HISTORIAL_API_KEY}
+            EOF
+            echo "[OK] Archivo .env temporal generado desde variables cifradas de CircleCI."
+            docker compose -p "${COMPOSE_PROJECT_NAME}" build
+            docker compose -p "${COMPOSE_PROJECT_NAME}" config --images
+
+      - run:
+          name: Verificar comunicacion e integracion entre contenedores
+          command: bash scripts/verificar_integracion.sh
+
+      - run:
+          name: Publicar imagenes en GitHub Container Registry (ghcr.io)
+          command: |
+            if [ "${CIRCLE_BRANCH:-}" != "main" ]; then
+              echo "Rama ${CIRCLE_BRANCH:-desconocida}: se omite publicacion en registro."
+              exit 0
+            fi
+            if [ -z "${GHCR_TOKEN:-}" ]; then
+              echo "[ERROR] Configura la variable secreta GHCR_TOKEN (GitHub Classic Token con write:packages) en CircleCI (Project Settings -> Environment Variables)."
+              exit 1
+            fi
+            GHCR_OWNER=$(echo "${GHCR_USER:-${CIRCLE_PROJECT_USERNAME:-jhonatan1125}}" | tr '[:upper:]' '[:lower:]')
+            SHORT_SHA=$(echo "${CIRCLE_SHA1}" | cut -c1-7)
+            SOURCE_URL="https://github.com/${CIRCLE_PROJECT_USERNAME:-Jhonatan1125}/${CIRCLE_PROJECT_REPONAME:-calculadora-ci}"
+
+            echo "Autenticando en ghcr.io como ${GHCR_OWNER}..."
+            set +x
+            printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_OWNER}" --password-stdin
+
+            echo "Etiquetando y publicando calculadora-api e historial-api en ghcr.io/${GHCR_OWNER}..."
+            docker build \
+              --label "org.opencontainers.image.source=${SOURCE_URL}" \
+              -t "ghcr.io/${GHCR_OWNER}/calculadora-api:latest" \
+              -t "ghcr.io/${GHCR_OWNER}/calculadora-api:${SHORT_SHA}" \
+              ./calculadora_service
+
+            docker build \
+              --label "org.opencontainers.image.source=${SOURCE_URL}" \
+              -t "ghcr.io/${GHCR_OWNER}/historial-api:latest" \
+              -t "ghcr.io/${GHCR_OWNER}/historial-api:${SHORT_SHA}" \
+              ./historial_service
+
+            docker push "ghcr.io/${GHCR_OWNER}/calculadora-api:latest"
+            docker push "ghcr.io/${GHCR_OWNER}/calculadora-api:${SHORT_SHA}"
+            docker push "ghcr.io/${GHCR_OWNER}/historial-api:latest"
+            docker push "ghcr.io/${GHCR_OWNER}/historial-api:${SHORT_SHA}"
+
+            docker logout ghcr.io
+            echo "[OK] Imagenes publicadas en ghcr.io/${GHCR_OWNER}/calculadora-api y ghcr.io/${GHCR_OWNER}/historial-api"
+
+      - run:
+          name: Mostrar logs y limpiar contenedores temporales
+          when: always
+          command: |
+            docker compose -p "${COMPOSE_PROJECT_NAME}" logs --no-color || true
+            docker compose -p "${COMPOSE_PROJECT_NAME}" down -v --remove-orphans || true
+            rm -f .env
+
+workflows:
+  ci-calculadora:
+    jobs:
+      - build-test-publish

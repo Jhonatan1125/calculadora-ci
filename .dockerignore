@@ -1,5 +1,6 @@
 .git/
 .github/
+.circleci/
 jenkins/
 Jenkinsfile
 __pycache__/
@@ -7,3 +8,4 @@ __pycache__/
 .pytest_cache/
 .env
 *.md
+test-results/

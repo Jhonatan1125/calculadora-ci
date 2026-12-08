@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  COMPOSE_PROJECT_NAME: calculadora-ci-test
+
 jobs:
   pruebas:
     runs-on: ubuntu-latest
@@ -22,8 +25,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Instalar dependencias
         run: python -m pip install pytest
-      - name: Ejecutar pruebas
-        run: python -m pytest
+      - name: Ejecutar pruebas unitarias
+        run: python -m pytest -v --junitxml=reporte-pruebas.xml
 
   docker:
     runs-on: ubuntu-latest
@@ -31,41 +34,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Preparar archivo .env desde .env.example
-        run: cp .env.example .env
+      - name: Preparar archivo .env temporal
+        env:
+          SECRET_API_KEY: ${{ secrets.HISTORIAL_API_KEY }}
+        run: |
+          API_KEY_ACTUAL="${SECRET_API_KEY:-gh_actions_clave_verificacion_ci}"
+          cat <<EOF > .env
+          APP_PORT=8000
+          HISTORIAL_PORT=5001
+          HISTORIAL_SERVICE_URL=http://historial-api:5001
+          HISTORIAL_DATA_FILE=/data/historial.json
+          HISTORIAL_API_KEY=${API_KEY_ACTUAL}
+          EOF
 
       - name: Construir imagenes de los dos servicios con Docker Compose
-        run: docker compose build
-
-      - name: Levantar contenedores en la red de Docker
-        run: docker compose up -d
-
-      - name: Verificar comunicacion de ida y vuelta entre calculadora-api e historial-api
         run: |
-          for i in $(seq 1 20); do
-            if curl -fsS http://localhost:8000/health && curl -fsS http://localhost:5001/health; then
-              break
-            fi
-            sleep 1
-          done
+          docker compose -p "${COMPOSE_PROJECT_NAME}" build
+          docker compose -p "${COMPOSE_PROJECT_NAME}" config --images
 
-          echo "=== 1. IDA: Guardar operacion desde calculadora-api hacia historial-api ==="
-          RESPUESTA_IDA=$(curl -fsS -X POST http://localhost:8000/calcular \
-            -H "Content-Type: application/json" \
-            -d '{"operacion": "sumar", "a": 15, "b": 25}')
-          echo "$RESPUESTA_IDA"
-          echo "$RESPUESTA_IDA" | grep -q '"resultado":40.0'
+      - name: Verificar comunicacion e integracion entre contenedores
+        run: bash scripts/verificar_integracion.sh
 
-          echo "=== 2. VUELTA: Leer historial desde calculadora-api consultando a historial-api ==="
-          RESPUESTA_VUELTA=$(curl -fsS http://localhost:8000/historial)
-          echo "$RESPUESTA_VUELTA"
-          echo "$RESPUESTA_VUELTA" | grep -q '"origen":"http://historial-api:5001"'
-          echo "$RESPUESTA_VUELTA" | grep -q '"resultado":40.0'
-
-      - name: Mostrar logs de los contenedores
+      - name: Mostrar logs y limpiar contenedores temporales
         if: always()
-        run: docker compose logs
-
-      - name: Apagar contenedores
-        if: always()
-        run: docker compose down -v
+        run: |
+          docker compose -p "${COMPOSE_PROJECT_NAME}" logs --no-color || true
+          docker compose -p "${COMPOSE_PROJECT_NAME}" down -v --remove-orphans || true
+          rm -f .env reporte-pruebas.xml

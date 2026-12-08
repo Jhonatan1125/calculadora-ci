@@ -1,6 +1,6 @@
-# Calculadora CI — Orquestación de Microservicios con Docker y GitHub Actions
+# Calculadora CI — Plataforma Integrada con Docker, Jenkins, GitHub Actions y CircleCI
 
-Proyecto de **Integración Continua** que implementa una arquitectura de **dos servicios en contenedores Docker** comunicados a través de una red interna propia usando nombres de servicio DNS de Docker, persistencia con volúmenes, manejo seguro de variables de entorno y validación automatizada en **GitHub Actions**.
+Proyecto de **Integración Continua** que implementa una arquitectura de **dos microservicios en contenedores Docker** comunicados a través de una red interna propia usando nombres de servicio DNS de Docker, persistencia con volúmenes, manejo seguro de variables de entorno y validación automatizada simultánea en **Jenkins**, **GitHub Actions** y **CircleCI** con publicación de imágenes en **GitHub Container Registry (`ghcr.io`)**.
 
 ---
 
@@ -8,6 +8,19 @@ Proyecto de **Integración Continua** que implementa una arquitectura de **dos s
 
 ```text
 calculadora-ci/
+├── .circleci/
+│   └── config.yml                # Cloud CI 2 (CircleCI): pytest, Docker Compose y push a ghcr.io
+├── .github/
+│   └── workflows/
+│       └── ci.yml                # Cloud CI 1 (GitHub Actions): matriz Python 3.12/3.13 y Compose
+├── jenkins/
+│   ├── Dockerfile                # Imagen Jenkins LTS + Docker CLI y plugins Compose/Buildx
+│   ├── docker-compose.yml        # Orquestación del contenedor jenkins-ci y volumen jenkins_home
+│   ├── jenkins.yaml              # Configuración inicial como código (JCasC)
+│   ├── plugins.txt               # Plugins requeridos de Jenkins
+│   └── .env.example              # Plantilla de variables para el servidor Jenkins
+├── scripts/
+│   └── verificar_integracion.sh  # Prueba automatizada /health, 401 X-API-Key e ida/vuelta DNS
 ├── calculadora_service/          # Contenedor 1: API principal de cálculos (puerto 8000)
 │   ├── app.py                    # Endpoints /health, /calcular (IDA) y /historial (VUELTA)
 │   ├── requirements.txt          # Dependencias fijas (Flask, Requests)
@@ -18,13 +31,12 @@ calculadora-ci/
 │   ├── requirements.txt          # Dependencias fijas (Flask)
 │   ├── Dockerfile                # Imagen oficial python:3.13.2-slim + VOLUME ["/data"]
 │   └── .dockerignore
-├── .github/
-│   └── workflows/
-│       └── ci.yml                # Pipeline CI: pruebas pytest (3.12, 3.13) + build y test Docker Compose
+├── Jenkinsfile                   # Pipeline declarativo como código para Jenkins
+├── CHANGELOG.md                  # Historial de cambios con versionado semántico (SemVer)
 ├── docker-compose.yml            # Orquestación de ambos servicios, red-calculadora, volumen y depends_on
 ├── .dockerignore                 # Exclusión de archivos innecesarios y sensibles en contexto Docker
 ├── .env.example                  # Plantilla de variables de entorno (sin secretos reales)
-├── .gitignore                    # Excluye .env, __pycache__/ y .pytest_cache/
+├── .gitignore                    # Excluye .env, __pycache__/, .pytest_cache/ y reportes
 ├── calculadora.py                # Módulo base de funciones aritméticas
 ├── test_calculadora.py           # Pruebas unitarias de calculadora
 ├── config.py                     # Configuración separada por ambientes (desarrollo, pruebas, produccion)
@@ -151,11 +163,6 @@ python -m pytest
 ```
 
 ---
-6. **Buenas prácticas y seguridad (15 pts):** Archivos `.dockerignore`, `.env` excluido del control de versiones, plantilla `.env.example` incluida y cero secretos en el código fuente.
-7. **Integración con el pipeline de CI (15 pts):** El workflow `.github/workflows/ci.yml` ejecuta las pruebas en matriz Python `3.12`/`3.13`, construye las imágenes con `docker compose build`, levanta los contenedores con `docker compose up -d` y verifica automáticamente la operación de ida y vuelta en cada `push` y `pull_request`.
-
----
-
 ## 6. Integración Continua con Jenkins (Entrega 2)
 
 El servidor Jenkins se ejecuta de forma reproducible en contenedor mediante `jenkins/docker-compose.yml` (imagen `jenkins/jenkins:lts-jdk21` con `docker:cli` para Docker CLI y Compose, volumen persistente `jenkins_home`, puertos `8080`/`50000` y configuración inicial como código en `jenkins/jenkins.yaml`).
@@ -169,3 +176,15 @@ El servidor Jenkins se ejecuta de forma reproducible en contenedor mediante `jen
 2. **Build:** inyecta `HISTORIAL_API_KEY` en `.env` temporal y construye las dos imágenes (`calculadora-api` e `historial-api`) con `docker compose build`.
 3. **Test:** ejecuta `pytest` dentro de un contenedor efímero `python:3.13.2-slim` (reporte JUnit) y corre `scripts/verificar_integracion.sh` para validar la comunicación HTTP de ida y vuelta por nombre de servicio (`http://historial-api:5001`).
 4. **Post (`always` / `success` / `failure`):** publica resultados JUnit, recopila logs, ejecuta `docker compose down -v --remove-orphans` y elimina los archivos temporales `.env` y `reporte-pruebas.xml`.
+
+---
+
+## 7. Integración Continua en la Nube (GitHub Actions y CircleCI), Publicación en GHCR y Versionado Semántico (Entrega Final)
+
+La plataforma consolida tres motores de integración continua ejecutando el mismo flujo de pruebas unitarias, construcción de imágenes Docker y verificación de integración con `scripts/verificar_integracion.sh` ante cada cambio en `main`:
+
+1. **GitHub Actions (`.github/workflows/ci.yml`):** Primer servicio de CI en la nube (reemplazo gratuito de Travis CI). Ejecuta la matriz `pytest` en Python `3.12` y `3.13`, construye los contenedores y valida la comunicación entre servicios con `scripts/verificar_integracion.sh`.
+2. **CircleCI (`.circleci/config.yml`):** Segundo servicio de CI en la nube (reemplazo de Codeship). Ejecuta las pruebas en contenedor `python:3.13.2-slim` (con recolección de resultados JUnit), construye y verifica la integración por Compose y **publica automáticamente las imágenes en GitHub Container Registry (`ghcr.io`)**:
+   - `ghcr.io/jhonatan1125/calculadora-api:latest` (y etiqueta con SHA corto del commit)
+   - `ghcr.io/jhonatan1125/historial-api:latest` (y etiqueta con SHA corto del commit)
+3. **Historial de cambios y versiones:** Todos los hitos de las tres entregas están trazados en [CHANGELOG.md](CHANGELOG.md) siguiendo *Keep a Changelog* y *Versionado Semántico* (`v0.1.0`, `v1.0.0`, `v2.0.0`, `v2.0.1`, `v3.0.0`), con etiquetas anotadas publicadas en GitHub.

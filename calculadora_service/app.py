@@ -30,6 +30,7 @@ def ejecutar_operacion(operacion: str, a: float, b: float) -> float:
 def health():
     return jsonify({
         "servicio": "calculadora-api",
+        "version": "3.0.1",
         "estado": "ok",
         "historial_service_url": HISTORIAL_SERVICE_URL,
     }), 200
